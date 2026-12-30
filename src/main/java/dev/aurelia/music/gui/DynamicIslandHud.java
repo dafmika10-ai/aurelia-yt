@@ -1,6 +1,7 @@
 package dev.aurelia.music.gui;
 
 import dev.aurelia.music.AureliaClient;
+import dev.aurelia.music.Config;
 import dev.aurelia.music.audio.AudioManager;
 import dev.aurelia.music.audio.Track;
 import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry;
@@ -14,31 +15,29 @@ public final class DynamicIslandHud {
     private static final int W = 360, H = 54;
     private static final int WHITE = 0xFFF6F7FA, MUTED = 0xB3E4E6F0, GREEN = 0xFF2EDB7C;
 
-    public static boolean enabled = true;
-    private static int top = 6;
-
-    public static void register(boolean show, int y) {
-        enabled = show;
-        top = y;
+    public static void register() {
         HudElementRegistry.addLast(Identifier.fromNamespaceAndPath("aurelia-music", "dynamic_island"),
                 DynamicIslandHud::render);
     }
 
     private static void render(GuiGraphics g, DeltaTracker delta) {
         Minecraft mc = Minecraft.getInstance();
-        if (!enabled || mc.options.hideGui || mc.screen instanceof AureliaScreen
+        Config config = AureliaClient.config;
+        if (!config.hud || mc.options.hideGui || mc.screen instanceof AureliaScreen
                 || mc.options.keyPlayerList.isDown() || mc.getDebugOverlay().showDebugScreen()) return;
         AudioManager.NowPlaying now = AureliaClient.audio.nowPlaying();
         if (now == null) return;
 
         float guiScale = (float) mc.getWindow().getGuiScale();
         // 2 piksel fisik per satuan (font tajam), maksimal 60% lebar layar
-        float k = Math.min(2f / guiScale, g.guiWidth() * 0.6f / W);
+        float k = Math.min(2f / guiScale * config.hudScale / 100f, g.guiWidth() * 0.9f / W);
         Draw.trim();
         Draw.density(k * guiScale);
 
         g.pose().pushMatrix();
-        g.pose().translate((g.guiWidth() - W * k) / 2f, (float) top);
+        // hud_x dan hud_y dalam satuan GUI; kapsul tidak keluar layar
+        float x = Math.max(0, Math.min(g.guiWidth() - W * k, (g.guiWidth() - W * k) / 2f + config.hudX));
+        g.pose().translate(x, (float) config.hudY);
         g.pose().scale(k, k);
         island(g, mc, now);
         g.pose().popMatrix();

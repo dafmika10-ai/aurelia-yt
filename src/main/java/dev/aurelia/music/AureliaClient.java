@@ -28,12 +28,13 @@ public final class AureliaClient implements ClientModInitializer {
     public static MusicService service;
     public static RequestHandler requests;
     public static LikedSongs liked;
+    public static Config config;
 
     @Override
     public void onInitializeClient() {
-        Config config = Config.load(FabricLoader.getInstance().getConfigDir().resolve("aurelia/config.properties"));
-        service = new MusicService(config.url(), config.token());
-        audio = new AudioManager(service, config.sinkFactory(), AureliaClient::notify);
+        config = Config.load(FabricLoader.getInstance().getConfigDir().resolve("aurelia/config.properties"));
+        service = new MusicService(config.url, config.token);
+        audio = new AudioManager(service, config::openSink, AureliaClient::notify);
         requests = new RequestHandler(service, audio, AureliaClient::notify);
         liked = new LikedSongs(FabricLoader.getInstance().getConfigDir().resolve("aurelia/liked.json"));
 
@@ -44,7 +45,7 @@ public final class AureliaClient implements ClientModInitializer {
             while (open.consumeClick()) client.setScreen(new AureliaScreen());
         });
 
-        DynamicIslandHud.register(config.hud(), config.hudY());
+        DynamicIslandHud.register();
         StreamMode.load(FabricLoader.getInstance().getConfigDir().resolve("aurelia/stream_mode"));
         ClientLifecycleEvents.CLIENT_STOPPING.register(client -> audio.stop());
 
@@ -54,7 +55,42 @@ public final class AureliaClient implements ClientModInitializer {
                     requests.request("local", StringArgumentType.getString(c, "query"));
                     return 1;
                 })))
-                .then(literal("hud").executes(c -> { DynamicIslandHud.enabled = !DynamicIslandHud.enabled; return 1; }))
+                .then(literal("hud").executes(c -> { config.hud = !config.hud; config.save(); return 1; }))
+                .then(literal("ui").then(argument("persen", IntegerArgumentType.integer(50, 100)).executes(c -> {
+                    config.uiScale = IntegerArgumentType.getInteger(c, "persen");
+                    config.save();
+                    return 1;
+                })))
+                .then(literal("hudscale").then(argument("persen", IntegerArgumentType.integer(40, 200)).executes(c -> {
+                    config.hudScale = IntegerArgumentType.getInteger(c, "persen");
+                    config.save();
+                    return 1;
+                })))
+                .then(literal("hudpos").then(argument("x", IntegerArgumentType.integer(-600, 600))
+                        .then(argument("y", IntegerArgumentType.integer(0, 400)).executes(c -> {
+                            config.hudX = IntegerArgumentType.getInteger(c, "x");
+                            config.hudY = IntegerArgumentType.getInteger(c, "y");
+                            config.save();
+                            return 1;
+                        }))))
+                .then(literal("server").then(argument("url", StringArgumentType.greedyString()).executes(c -> {
+                    if (service.setUrl(StringArgumentType.getString(c, "url"))) {
+                        config.url = service.url();
+                        config.save();
+                        status();
+                    } else notify("URL tidak valid. Contoh: http://192.168.1.5:8765");
+                    return 1;
+                })))
+                .then(literal("token").then(argument("token", StringArgumentType.greedyString()).executes(c -> {
+                    String value = StringArgumentType.getString(c, "token").strip();
+                    if (service.setToken(value)) {
+                        config.token = value;
+                        config.save();
+                        status();
+                    } else notify("Token tidak valid");
+                    return 1;
+                })))
+                .then(literal("status").executes(c -> { status(); return 1; }))
                 .then(literal("stream").executes(c -> { StreamMode.toggle(); return 1; }))
                 .then(literal("ask").then(argument("tanya", StringArgumentType.greedyString()).executes(c -> {
                     AiAssistant.ask(StringArgumentType.getString(c, "tanya"), true);
@@ -72,6 +108,11 @@ public final class AureliaClient implements ClientModInitializer {
                     audio.setVolume(IntegerArgumentType.getInteger(c, "persen"));
                     return 1;
                 })))));
+    }
+
+    private static void status() {
+        service.health().whenComplete((text, error) ->
+                notify(error == null ? text : MusicService.reason(error)));
     }
 
     public static void notify(String message) {

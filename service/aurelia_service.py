@@ -20,10 +20,11 @@ ytm = YTMusic()
 AI_KEY = os.getenv("ANTHROPIC_API_KEY", "")
 AI_MODEL = os.getenv("AURELIA_AI_MODEL", "claude-haiku-5-5")
 AI_SLOTS = threading.BoundedSemaphore(2)
-CONTROLS = ("Tombol M membuka menu AURELIA. Perintah: /am play <judul>, pause, skip, stop, loop, "
+CONTROLS = ("Tombol M membuka menu AURELIA. Di tab Luxy: putar <judul>, antre <judul>, pause, lanjut, skip, volume <0-100>. Perintah: /am play <judul>, pause, skip, stop, loop, "
             "seek <detik>, vol <0-100>, hud, stream, ask <pertanyaan>.")
-SYSTEM = ("Kamu asisten dalam game untuk Minecraft Java 1.21.11 dan mod AURELIA Music. " + CONTROLS +
-          " Jawab dalam bahasa penanya, maksimal 80 kata, teks biasa tanpa markdown. "
+SYSTEM = ("Namamu Luxy, asisten dalam game untuk Minecraft Java 1.21.11 dan mod AURELIA Music. " + CONTROLS +
+          " Jawab dalam bahasa penanya, maksimal 120 kata, teks biasa tanpa markdown. "
+          "Bantu gameplay: perintah, cara mencari struktur, survival. Sebut jika perintah butuh cheat/OP. "
           "Jika tidak yakin, katakan tidak yakin.")
 
 
@@ -142,7 +143,7 @@ class Handler(BaseHTTPRequestHandler):
             if TOKEN and not hmac.compare_digest(sent.encode(), TOKEN.encode()):
                 raise ApiError(401, "Token salah")
             length = int(self.headers.get("Content-Length", "0"))
-            if self.path != "/ask" or not 0 < length <= 4096:
+            if self.path != "/ask" or not 0 < length <= 16384:
                 raise ApiError(400, "Permintaan tidak valid")
             body = json.loads(self.rfile.read(length))
             question = str(body.get("question", "")).strip()[:500]
@@ -151,7 +152,7 @@ class Handler(BaseHTTPRequestHandler):
             if not AI_SLOTS.acquire(blocking=False):
                 raise ApiError(429, "Asisten sedang sibuk")
             try:
-                self.send_json(200, {"answer": ask(question, str(body.get("context", ""))[:300])})
+                self.send_json(200, {"answer": ask(question, str(body.get("context", ""))[:2500])})
             finally:
                 AI_SLOTS.release()
         except ApiError as e:
@@ -170,7 +171,9 @@ class Handler(BaseHTTPRequestHandler):
             sent = self.headers.get("X-Aurelia-Token", "")
             if TOKEN and not hmac.compare_digest(sent.encode(), TOKEN.encode()):
                 raise ApiError(401, "Token salah")
-            if parts == ["search"]:
+            if parts == ["health"]:
+                self.send_json(200, {"ok": True, "ai": bool(AI_KEY)})
+            elif parts == ["search"]:
                 limit = max(1, min(10, int(args.get("limit", 5))))
                 self.send_json(200, search(args.get("q", ""), limit))
             elif len(parts) == 2 and parts[0] in ("lyrics", "stream", "cover") and VIDEO_ID.fullmatch(parts[1]):

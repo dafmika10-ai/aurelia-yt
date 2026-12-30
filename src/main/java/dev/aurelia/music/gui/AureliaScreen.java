@@ -2,6 +2,8 @@ package dev.aurelia.music.gui;
 
 import dev.aurelia.music.AiAssistant;
 import dev.aurelia.music.AureliaClient;
+import dev.aurelia.music.Config;
+import dev.aurelia.music.audio.MusicService;
 import dev.aurelia.music.StreamMode;
 import dev.aurelia.music.audio.AudioManager;
 import dev.aurelia.music.audio.Track;
@@ -17,7 +19,7 @@ import java.util.List;
 
 /** Digambar pada kanvas virtual 960x550 lalu diskalakan ke layar. */
 public final class AureliaScreen extends Screen {
-    private enum Tab { HOME, SEARCH, LIBRARY, LIKED, AI }
+    private enum Tab { HOME, SEARCH, LIBRARY, LIKED, AI, SETTINGS }
 
     private record Hit(int x, int y, int w, int h, Runnable action) {
         boolean has(double mx, double my) { return mx >= x && my >= y && mx < x + w && my < y + h; }
@@ -32,7 +34,8 @@ public final class AureliaScreen extends Screen {
     private float scale;
     private int ox, oy, scroll, lastVolume = 60;
     private EditBox search, prompt;
-    private String draft = "";
+    private String draft = "", connection = "Belum dites";
+    private int chatScroll, seen;
     private String query = "", sentQuery = "", searchStatus = "Ketik judul atau tempel link";
     private long typedAt;
     private int sequence;
@@ -46,7 +49,7 @@ public final class AureliaScreen extends Screen {
 
     @Override
     protected void init() {
-        scale = Math.min(width / (float) W, height / (float) H) * 0.96f;
+        scale = Math.min(width / (float) W, height / (float) H) * 0.96f * AureliaClient.config.uiScale / 100f;
         ox = (int) ((width - W * scale) / 2);
         oy = (int) ((height - H * scale) / 2);
         Draw.reset(scale * (float) minecraft.getWindow().getGuiScale());
@@ -97,7 +100,7 @@ public final class AureliaScreen extends Screen {
             if (mine != sequence) return;
             results = error == null ? found : List.of();
             searchStatus = error == null ? "Klik lagu untuk memutar, + untuk antrean"
-                    : error.getCause() != null ? error.getCause().getMessage() : "Pencarian gagal";
+                    : MusicService.reason(error) + " (Enter untuk coba lagi)";
             scroll = 0;
         }));
     }
@@ -127,6 +130,7 @@ public final class AureliaScreen extends Screen {
             case HOME -> player(g);
             case SEARCH -> searchTab(g);
             case AI -> aiTab(g);
+            case SETTINGS -> settingsTab(g);
             case LIBRARY -> library(g);
             case LIKED -> {
                 Draw.text(g, font, "Liked Songs", 150, 112, Draw.TITLE, WHITE);
@@ -153,19 +157,48 @@ public final class AureliaScreen extends Screen {
     }
 
     private void aiTab(GuiGraphics g) {
-        Draw.text(g, font, "Asisten AI", 150, 112, Draw.TITLE, WHITE);
+        Draw.text(g, font, "Luxy", 150, 112, Draw.TITLE, WHITE);
+        Draw.glass(g, 280, 90, 110, 30, 15, 0x30FFFFFF, 0x14FFFFFF, 120, 30);
+        Draw.centered(g, font, "Hapus chat", 335, 110, Draw.SMALL, MUTED);
+        button(280, 90, 110, 30, AiAssistant::clear);
         Draw.glass(g, 150, 130, 786, 330, 26, 0x6A202540, 0x8A0E101C, 130, 24);
-        String asked = AiAssistant.question();
-        if (StreamMode.active()) asked = asked.isEmpty() ? "" : "Pertanyaan disembunyikan";
-        Draw.text(g, font, Draw.fit(font, asked, Draw.BODY, 750), 170, 164, Draw.BODY, GREEN);
-        List<String> lines = wrap(AiAssistant.answer(), 746);
-        int visible = 11;
-        scroll = Math.max(0, Math.min(scroll, lines.size() - visible));
-        for (int i = scroll; i < Math.min(lines.size(), scroll + visible); i++) {
-            Draw.text(g, font, lines.get(i), 170, 196 + (i - scroll) * 24, Draw.BODY, WHITE);
+
+        List<String> lines = new ArrayList<>();
+        List<Integer> colors = new ArrayList<>();
+        List<AiAssistant.Msg> history = AiAssistant.history();
+        if (history.isEmpty()) {
+            for (String line : wrap("Hai, aku Luxy. Coba: putar <judul>, pause, skip, volume 40, "
+                    + "koordinat, cara mencari stronghold, atau tanya apa saja soal gameplay.", 710)) {
+                lines.add(line);
+                colors.add(WHITE);
+            }
         }
+        for (AiAssistant.Msg m : history) {
+            String text = m.user() && StreamMode.active() ? "(pesan disembunyikan)" : m.text();
+            for (String line : wrap((m.user() ? "Kamu: " : "Luxy: ") + text, 710)) {
+                lines.add(line);
+                colors.add(m.user() ? GREEN : WHITE);
+            }
+        }
+        if (AiAssistant.pending()) {
+            lines.add("Luxy sedang mengetik...");
+            colors.add(MUTED);
+        }
+        if (lines.size() != seen) {
+            seen = lines.size();
+            chatScroll = 0; // pesan baru: lompat ke bawah
+        }
+        int visible = 13;
+        chatScroll = Math.max(0, Math.min(chatScroll, lines.size() - visible));
+        int start = Math.max(0, lines.size() - visible - chatScroll);
+        for (int i = start; i < Math.min(lines.size(), start + visible); i++) {
+            Draw.text(g, font, lines.get(i), 170, 160 + (i - start) * 23, Draw.BODY, colors.get(i));
+        }
+        stepper(g, 898, 140, "▲", () -> chatScroll += 4);
+        stepper(g, 898, 420, "▼", () -> chatScroll -= 4);
+
         Draw.glass(g, 150, 474, 718, 46, 23, 0x66141828, 0x80101320, 110, 25);
-        String shown = draft.isEmpty() ? "Tanya soal gameplay atau kontrol musik"
+        String shown = draft.isEmpty() ? "Tulis pesan untuk Luxy"
                 : StreamMode.active() ? "•".repeat(Math.min(draft.length(), 40)) : draft;
         while (Draw.width(font, shown, Draw.BODY) > 670) shown = shown.substring(1);
         Draw.text(g, font, shown, 172, 502, Draw.BODY, draft.isEmpty() ? MUTED : WHITE);
@@ -175,10 +208,61 @@ public final class AureliaScreen extends Screen {
         button(883, 474, 46, 46, this::send);
     }
 
+    private void stepper(GuiGraphics g, int x, int y, String label, Runnable action) {
+        Draw.glass(g, x, y, 32, 30, 10, 0x40FFFFFF, 0x1AFFFFFF, 110, 25);
+        Draw.centered(g, font, label, x + 16, y + 20, Draw.BODY, WHITE);
+        button(x, y, 32, 30, action);
+    }
+
+    private void row(GuiGraphics g, int y, String label, String value, Runnable minus, Runnable plus) {
+        Draw.glass(g, 150, y, 786, 40, 14, 0x4A1C2036, 0x60121522, 70, 12);
+        Draw.text(g, font, label, 170, y + 25, Draw.BODY, WHITE);
+        Draw.centered(g, font, value, 820, y + 25, Draw.BODY, GREEN);
+        if (minus != null) stepper(g, 734, y + 5, "-", minus);
+        stepper(g, 876, y + 5, "+", plus);
+    }
+
+    private void change(Runnable edit) {
+        edit.run();
+        AureliaClient.config.save();
+    }
+
+    private void resizeUi(int delta) {
+        change(() -> AureliaClient.config.uiScale += delta);
+        rebuildWidgets();
+    }
+
+    private void testConnection() {
+        connection = "Menghubungi...";
+        AureliaClient.service.health().whenComplete((text, error) -> minecraft.execute(() ->
+                connection = error == null ? text : MusicService.reason(error)));
+    }
+
+    private void settingsTab(GuiGraphics g) {
+        Config c = AureliaClient.config;
+        Draw.text(g, font, "Setelan", 150, 112, Draw.TITLE, WHITE);
+        row(g, 130, "Ukuran menu", c.uiScale + "%", () -> resizeUi(-5), () -> resizeUi(5));
+        row(g, 176, "Ukuran HUD", c.hudScale + "%", () -> change(() -> c.hudScale -= 10), () -> change(() -> c.hudScale += 10));
+        row(g, 222, "Posisi HUD kiri / kanan", "" + c.hudX, () -> change(() -> c.hudX -= 10), () -> change(() -> c.hudX += 10));
+        row(g, 268, "Posisi HUD atas / bawah", "" + c.hudY, () -> change(() -> c.hudY -= 4), () -> change(() -> c.hudY += 4));
+        row(g, 314, "Tampilkan HUD", c.hud ? "Ya" : "Tidak", null, () -> change(() -> c.hud = !c.hud));
+        row(g, 360, "Output audio (berlaku di lagu berikutnya)", c.audio, null, c::cycleAudio);
+
+        Draw.glass(g, 150, 410, 786, 110, 22, 0x6A202540, 0x8A0E101C, 120, 22);
+        String url = StreamMode.active() ? "(disembunyikan)" : c.url;
+        Draw.text(g, font, Draw.fit(font, "Service: " + url, Draw.BODY, 620), 170, 438, Draw.BODY, WHITE);
+        Draw.text(g, font, Draw.fit(font, connection, Draw.SMALL, 750), 170, 468, Draw.SMALL,
+                connection.startsWith("Tersambung") ? GREEN : MUTED);
+        Draw.text(g, font, "Ganti alamat: /am server <url>  •  token: /am token <token>", 170, 498, Draw.SMALL, MUTED);
+        Draw.glass(g, 800, 420, 120, 32, 16, 0x40FFFFFF, 0x1AFFFFFF, 130, 30);
+        Draw.centered(g, font, "Tes koneksi", 860, 441, Draw.SMALL, WHITE);
+        button(800, 420, 120, 32, this::testConnection);
+    }
+
     private void send() {
         if (draft.isBlank()) return;
+        if (AiAssistant.pending()) return;
         AiAssistant.ask(draft, false);
-        scroll = 0;
         prompt.setValue("");
     }
 
@@ -200,6 +284,11 @@ public final class AureliaScreen extends Screen {
 
     @Override
     public boolean keyPressed(KeyEvent event) {
+        if (tab == Tab.SEARCH && (event.key() == 257 || event.key() == 335)) {
+            sentQuery = "";
+            typedAt = 0;
+            return true;
+        }
         if (tab == Tab.AI && (event.key() == 257 || event.key() == 335)) { // Enter
             send();
             return true;
@@ -215,7 +304,7 @@ public final class AureliaScreen extends Screen {
         nav(g, Tab.SEARCH, "Search", "search", 162);
         nav(g, Tab.LIBRARY, "Your Library", "library", 232);
         nav(g, Tab.LIKED, "Liked Songs", "heart", 302);
-        nav(g, Tab.AI, "Asisten AI", "spark", 372);
+        nav(g, Tab.AI, "Luxy AI", "spark", 372);
         Draw.round(g, 32, 442, 62, 1, 0, 0x44FFFFFF, 0x44FFFFFF);
         String name = StreamMode.active() ? "Streamer" : minecraft.getUser().getName();
         Draw.glass(g, 43, 448, 40, 40, 22, 0xFF5A4C86, 0xFF2D2747, 120, 30);
@@ -248,8 +337,12 @@ public final class AureliaScreen extends Screen {
         Draw.centered(g, font, "@daffa__", 810, 50, Draw.BODY, WHITE);
         Draw.icon(g, "bell", 896, 45, 22, WHITE);
         button(880, 28, 32, 34, () -> tab = Tab.LIBRARY);
-        Draw.icon(g, "more", 932, 45, 22, WHITE);
-        button(916, 28, 32, 34, this::onClose);
+        Draw.icon(g, "gear", 932, 45, 24, tab == Tab.SETTINGS ? GREEN : WHITE);
+        button(916, 28, 32, 34, () -> {
+            tab = Tab.SETTINGS;
+            focusInput();
+            testConnection();
+        });
     }
 
     private void button(int x, int y, int w, int h, Runnable action) {
@@ -433,7 +526,8 @@ public final class AureliaScreen extends Screen {
 
     @Override
     public boolean mouseScrolled(double x, double y, double horizontal, double vertical) {
-        scroll = Math.max(0, scroll - (int) Math.signum(vertical));
+        if (tab == Tab.AI) chatScroll += (int) Math.signum(vertical) * 2;
+        else scroll = Math.max(0, scroll - (int) Math.signum(vertical));
         return true;
     }
 }

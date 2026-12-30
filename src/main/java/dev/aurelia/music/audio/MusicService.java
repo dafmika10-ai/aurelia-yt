@@ -20,13 +20,50 @@ import java.util.concurrent.CompletionException;
 
 /** Klien service pendamping. Tidak pernah memblokir thread render. */
 public final class MusicService {
-    private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build();
-    private final String base;
-    private final String token;
+    public static final String DEFAULT_URL = "http://127.0.0.1:8765";
 
-    public MusicService(String base, String token) {
-        this.base = base.replaceAll("/+$", "");
-        this.token = token;
+    // HTTP/1.1: service tidak mendukung upgrade h2c
+    private final HttpClient http = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1)
+            .connectTimeout(Duration.ofSeconds(5)).build();
+    private volatile String base = DEFAULT_URL;
+    private volatile String token = "";
+
+    public MusicService(String url, String token) {
+        setUrl(url);
+        setToken(token);
+    }
+
+    /** @return false jika URL tidak valid (nilai lama dipertahankan). */
+    public boolean setUrl(String url) {
+        try {
+            String u = url.strip().replaceAll("/+$", "");
+            if (!u.contains("://")) u = "http://" + u;
+            URI uri = URI.create(u);
+            if (uri.getHost() == null || !uri.getScheme().matches("https?")) return false;
+            base = u;
+            return true;
+        } catch (IllegalArgumentException e) {
+            return false;
+        }
+    }
+
+    public boolean setToken(String value) {
+        if (!value.matches("[\\x21-\\x7e]*")) return false;
+        token = value;
+        return true;
+    }
+
+    public String url() { return base; }
+
+    /** Teks status koneksi untuk menu dan /am status. */
+    public CompletableFuture<String> health() {
+        return json("/health").thenApply(root -> root.getAsJsonObject().get("ai").getAsBoolean()
+                ? "Tersambung (Luxy AI aktif)" : "Tersambung (Luxy AI tanpa API key)");
+    }
+
+    public static String reason(Throwable t) {
+        if (t.getCause() != null) t = t.getCause();
+        return t.getMessage() == null ? "Gagal menghubungi service" : t.getMessage();
     }
 
     public CompletableFuture<List<Track>> search(String query, int limit) {
@@ -78,8 +115,13 @@ public final class MusicService {
 
     /** Blocking: hanya dipanggil dari thread audio. */
     InputStream stream(Track track, int fromSec) throws IOException, InterruptedException {
-        var response = http.send(request("/stream/" + track.id() + "?from=" + fromSec, 60),
-                HttpResponse.BodyHandlers.ofInputStream());
+        HttpResponse<InputStream> response;
+        try {
+            response = http.send(request("/stream/" + track.id() + "?from=" + fromSec, 90),
+                    HttpResponse.BodyHandlers.ofInputStream());
+        } catch (IOException e) {
+            throw new IOException("Service tidak terjangkau (cek /am status)", e);
+        }
         if (response.statusCode() != 200) {
             try (InputStream body = response.body()) {
                 throw new IOException(error(new String(body.readAllBytes(), StandardCharsets.UTF_8)));
@@ -91,7 +133,7 @@ public final class MusicService {
     private CompletableFuture<JsonElement> json(String path) {
         return http.sendAsync(request(path, 30), HttpResponse.BodyHandlers.ofString())
                 .handle((r, t) -> {
-                    if (t != null) throw new CompletionException(new IOException("Service AURELIA tidak terjangkau"));
+                    if (t != null) throw new CompletionException(new IOException("Service tidak terjangkau di " + base + " (cek /am status)"));
                     if (r.statusCode() != 200) throw new CompletionException(new IOException(error(r.body())));
                     return JsonParser.parseString(r.body());
                 });
