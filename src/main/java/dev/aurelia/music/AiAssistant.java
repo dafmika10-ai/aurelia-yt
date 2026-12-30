@@ -44,9 +44,11 @@ public final class AiAssistant {
 
     /** Dipanggil di client thread. toChat: balasan juga ke chat (diblokir saat Stream Mode). */
     public static void ask(String text, boolean toChat) {
+        if (text == null) return;
         String q = text.strip().replaceFirst("(?i)^luxy[,:]?\\s+", "");
         if (q.isEmpty() || pending) return;
         if (q.length() > 500) q = q.substring(0, 500);
+
         String recent = recent();
         add(true, q);
         if (music(q, toChat)) return;
@@ -55,13 +57,25 @@ public final class AiAssistant {
             reply(local, toChat);
             return;
         }
+
         pending = true;
-        AureliaClient.service.ask(q, context() + recent).whenComplete((answer, error) ->
-                Minecraft.getInstance().execute(() -> {
-                    pending = false;
-                    reply(error == null ? answer : "Aku tidak bisa menghubungi AI: "
-                            + MusicService.reason(error) + ". Perintah musik dan panduan struktur tetap bisa.", toChat);
-                }));
+        try {
+            AureliaClient.service.ask(q, context() + recent).whenComplete((answer, error) ->
+                    Minecraft.getInstance().execute(() -> {
+                        pending = false;
+                        if (error == null && answer != null && !answer.isBlank()) {
+                            reply(answer, toChat);
+                        } else {
+                            String reason = error != null ? MusicService.reason(error) : "respons kosong";
+                            reply("Luxy belum bisa terhubung ke layanan AI (" + reason
+                                    + "). Kontrol musik dan panduan struktur tetap bisa dipakai.", toChat);
+                        }
+                    }));
+        } catch (Throwable t) {
+            pending = false;
+            reply("Luxy mengalami gangguan saat mengirim permintaan (" + MusicService.reason(t)
+                    + "). Coba lagi atau gunakan perintah musik/struktur.", toChat);
+        }
     }
 
     private static void add(boolean user, String text) {

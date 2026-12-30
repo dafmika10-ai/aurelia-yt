@@ -39,12 +39,15 @@ public final class MusicService {
 
     /** @return false jika URL tidak valid (nilai lama dipertahankan). */
     public boolean setUrl(String url) {
+        if (url == null) return false;
         try {
             String u = url.strip().replaceAll("/+$", "");
+            if (u.isEmpty()) return false;
             if (!u.contains("://")) u = "http://" + u;
-            u = u.replace("//0.0.0.0", "//127.0.0.1"); // alamat bind, bukan alamat tujuan
+            u = u.replace("//0.0.0.0", "//127.0.0.1"); // alamat bind bukan alamat tujuan
             URI uri = URI.create(u);
-            if (uri.getHost() == null || !uri.getScheme().matches("https?")) return false;
+            String scheme = uri.getScheme();
+            if (uri.getHost() == null || scheme == null || !scheme.matches("(?i)https?")) return false;
             base = u;
             return true;
         } catch (IllegalArgumentException e) {
@@ -80,16 +83,46 @@ public final class MusicService {
     }
 
     public CompletableFuture<List<Track>> search(String query, int limit) {
-        String path = "/search?limit=" + limit + "&q=" + URLEncoder.encode(query, StandardCharsets.UTF_8);
+        String cleanQuery = query == null ? "" : query.strip();
+        if (cleanQuery.length() > 500) cleanQuery = cleanQuery.substring(0, 500);
+        int safeLimit = Math.max(1, Math.min(limit, 50));
+        String path = "/search?limit=" + safeLimit + "&q="
+                + URLEncoder.encode(cleanQuery, StandardCharsets.UTF_8);
+
         return json(path).thenApply(root -> {
             List<Track> out = new ArrayList<>();
+            if (root == null || !root.isJsonArray()) return out;
+
             for (JsonElement e : root.getAsJsonArray()) {
+                if (e == null || !e.isJsonObject()) continue;
                 JsonObject o = e.getAsJsonObject();
-                out.add(new Track(o.get("id").getAsString(), o.get("title").getAsString(),
-                        o.get("artist").getAsString(), o.get("duration").getAsInt(), ""));
+                String id = getStringSafe(o, "id", "");
+                String title = getStringSafe(o, "title", "Tanpa Judul");
+                String artist = getStringSafe(o, "artist", "Artis Tidak Diketahui");
+                int duration = Math.max(0, getIntSafe(o, "duration", 0));
+                // Track's fifth field is requester, not cover URL; keep it empty for search results.
+                if (!id.isEmpty()) out.add(new Track(id, title, artist, duration, ""));
             }
             return out;
         });
+    }
+
+    private static String getStringSafe(JsonObject o, String key, String fallback) {
+        if (o == null || !o.has(key) || o.get(key).isJsonNull()) return fallback;
+        try {
+            return o.get(key).getAsString();
+        } catch (RuntimeException ignored) {
+            return fallback;
+        }
+    }
+
+    private static int getIntSafe(JsonObject o, String key, int fallback) {
+        if (o == null || !o.has(key) || o.get(key).isJsonNull()) return fallback;
+        try {
+            return o.get(key).getAsInt();
+        } catch (RuntimeException ignored) {
+            return fallback;
+        }
     }
 
     public CompletableFuture<Lyrics> lyrics(Track track) {
