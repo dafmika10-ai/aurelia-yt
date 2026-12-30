@@ -3,20 +3,18 @@ name: Build Aurelia Music
 on:
   push:
     paths:
-      - '**.zip'
       - 'build.gradle'
       - 'settings.gradle'
       - 'gradle.properties'
       - 'src/**'
-      - 'src'
+      - '.github/workflows/build.yml'
   pull_request:
     paths:
-      - '**.zip'
       - 'build.gradle'
       - 'settings.gradle'
       - 'gradle.properties'
       - 'src/**'
-      - 'src'
+      - '.github/workflows/build.yml'
   workflow_dispatch:
 
 permissions:
@@ -28,53 +26,26 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - name: Prepare project sources
-        id: prepare
-        shell: bash
-        run: |
-          if [[ -f build.gradle && -f settings.gradle ]]; then
-            echo "ready=true" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-
-          archive="$(find . -maxdepth 1 -type f -iname 'DOC-20261230-WA0406.zip' -print -quit)"
-          if [[ -z "$archive" ]]; then
-            echo "No project files or DOC-20261230-WA0406.zip found; nothing to build."
-            echo "ready=false" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-
-          unzip -q -o "$archive" -d . -x '.github/workflows/build.yml'
-          test -f build.gradle
-          test -f settings.gradle
-          test -d src/main/java/dev/aurelia/music
-          echo "ready=true" >> "$GITHUB_OUTPUT"
-
       - uses: actions/setup-java@v6
-        if: steps.prepare.outputs.ready == 'true'
         with:
           distribution: temurin
           java-version: '21'
 
       - uses: gradle/actions/setup-gradle@v6
-        if: steps.prepare.outputs.ready == 'true'
         with:
           gradle-version: '9.5.0'
           cache-provider: basic
 
-      - name: Build mod
-        if: steps.prepare.outputs.ready == 'true'
+      - name: Build Fabric mod
         run: gradle build --no-daemon --stacktrace
 
-      - name: Verify JAR output
-        if: steps.prepare.outputs.ready == 'true'
+      - name: Verify JAR
         shell: bash
         run: |
           find build/libs -maxdepth 1 -type f -name '*.jar' -print
           test -n "$(find build/libs -maxdepth 1 -type f -name '*.jar' ! -name '*-sources.jar' ! -name '*-dev.jar' -print -quit)"
 
       - uses: actions/upload-artifact@v7
-        if: steps.prepare.outputs.ready == 'true'
         with:
           name: aurelia-music
           path: |

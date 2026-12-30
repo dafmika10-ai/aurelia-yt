@@ -1,0 +1,14 @@
+{
+  "schemaVersion": 1,
+  "id": "aurelia-music",
+  "version": "${version}",
+  "name": "AURELIA Music",
+  "environment": "client",
+  "entrypoints": { "client": ["dev.aurelia.music.AureliaClient"] },
+  "depends": {
+    "fabricloader": ">=0.20.1",
+    "minecraft": "1.21.11",
+    "java": ">=21",
+    "fabric-api": "*"
+  }
+}
