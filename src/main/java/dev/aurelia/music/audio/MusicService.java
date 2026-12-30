@@ -18,7 +18,11 @@ import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 
-/** Klien service pendamping. Tidak pernah memblokir thread render. */
+/**
+ * Klien service pendamping. Mod TIDAK bisa mencari atau memutar YouTube Music sendiri:
+ * service/aurelia_service.py (atau server remote yang menjalankannya) wajib aktif.
+ * 127.0.0.1 berarti "perangkat ini"; untuk server lain ganti URL di Setelan atau /am server.
+ */
 public final class MusicService {
     public static final String DEFAULT_URL = "http://127.0.0.1:8765";
 
@@ -38,6 +42,7 @@ public final class MusicService {
         try {
             String u = url.strip().replaceAll("/+$", "");
             if (!u.contains("://")) u = "http://" + u;
+            u = u.replace("//0.0.0.0", "//127.0.0.1"); // alamat bind, bukan alamat tujuan
             URI uri = URI.create(u);
             if (uri.getHost() == null || !uri.getScheme().matches("https?")) return false;
             base = u;
@@ -54,6 +59,14 @@ public final class MusicService {
     }
 
     public String url() { return base; }
+
+    private String unreachable() {
+        String where = dev.aurelia.music.StreamMode.active() ? "(disembunyikan)" : base;
+        boolean local = base.contains("//127.0.0.1") || base.contains("//localhost");
+        return "Service tidak aktif di " + where + (local
+                ? ". Jalankan aurelia_service.py di perangkat ini atau ganti URL."
+                : ". Cek service, jaringan, dan URL.");
+    }
 
     /** Teks status koneksi untuk menu dan /am status. */
     public CompletableFuture<String> health() {
@@ -120,7 +133,7 @@ public final class MusicService {
             response = http.send(request("/stream/" + track.id() + "?from=" + fromSec, 90),
                     HttpResponse.BodyHandlers.ofInputStream());
         } catch (IOException e) {
-            throw new IOException("Service tidak terjangkau (cek /am status)", e);
+            throw new IOException(unreachable(), e);
         }
         if (response.statusCode() != 200) {
             try (InputStream body = response.body()) {
@@ -133,7 +146,7 @@ public final class MusicService {
     private CompletableFuture<JsonElement> json(String path) {
         return http.sendAsync(request(path, 30), HttpResponse.BodyHandlers.ofString())
                 .handle((r, t) -> {
-                    if (t != null) throw new CompletionException(new IOException("Service tidak terjangkau di " + base + " (cek /am status)"));
+                    if (t != null) throw new CompletionException(new IOException(unreachable()));
                     if (r.statusCode() != 200) throw new CompletionException(new IOException(error(r.body())));
                     return JsonParser.parseString(r.body());
                 });

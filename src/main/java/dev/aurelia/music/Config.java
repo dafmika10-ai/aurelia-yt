@@ -72,7 +72,8 @@ public final class Config {
         try {
             Files.createDirectories(file.getParent());
             try (Writer w = Files.newBufferedWriter(file, StandardCharsets.UTF_8)) {
-                p.store(w, "AURELIA Music");
+                p.store(w, "AURELIA Music. url = alamat aurelia_service.py yang SEDANG BERJALAN"
+                        + " (wajib untuk YouTube Music). Ubah di game: Setelan, atau /am server; lalu /am reload");
             }
         } catch (IOException e) {
             System.err.println("[AURELIA] config tidak tersimpan: " + e.getMessage());

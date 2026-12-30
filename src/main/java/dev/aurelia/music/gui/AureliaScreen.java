@@ -10,6 +10,7 @@ import dev.aurelia.music.audio.Track;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.client.input.CharacterEvent;
 import net.minecraft.client.input.KeyEvent;
 import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.network.chat.Component;
@@ -33,7 +34,8 @@ public final class AureliaScreen extends Screen {
     private final List<Hit> hits = new ArrayList<>();
     private float scale;
     private int ox, oy, scroll, lastVolume = 60;
-    private EditBox search, prompt;
+    private EditBox search, prompt, urlBox, tokenBox;
+    private String urlDraft = AureliaClient.config.url, tokenDraft = AureliaClient.config.token;
     private String draft = "", connection = "Belum dites";
     private int chatScroll, seen;
     private String query = "", sentQuery = "", searchStatus = "Ketik judul atau tempel link";
@@ -67,7 +69,83 @@ public final class AureliaScreen extends Screen {
         prompt.setValue(draft);
         prompt.setResponder(value -> draft = value);
         addWidget(prompt);
+        urlBox = input(urlDraft, value -> urlDraft = value);
+        tokenBox = input(tokenDraft, value -> tokenDraft = value);
         focusInput();
+        testConnection();
+    }
+
+    private EditBox input(String value, java.util.function.Consumer<String> responder) {
+        EditBox box = new EditBox(font, 0, 0, 10, 10, Component.literal("Input"));
+        box.setMaxLength(500);
+        box.setValue(value);
+        box.setResponder(responder);
+        addWidget(box); // input saja; tampilannya digambar oleh field()
+        return box;
+    }
+
+    /** Input yang menerima ketikan walau belum diketuk. */
+    private EditBox activeInput() {
+        if (tab == Tab.SEARCH) return search;
+        if (tab == Tab.AI) return prompt;
+        if (tab == Tab.SETTINGS) return getFocused() == tokenBox ? tokenBox : urlBox;
+        return null;
+    }
+
+    private void field(GuiGraphics g, EditBox box, int x, int y, int w, int h, String placeholder, boolean masked) {
+        // hitbox widget disamakan dengan gambar (untuk sentuhan/IME)
+        box.setX((int) (ox + x * scale));
+        box.setY((int) (oy + y * scale));
+        box.setWidth((int) (w * scale));
+        box.setHeight((int) (h * scale));
+        boolean focused = getFocused() == box;
+        if (focused) Draw.round(g, x - 2, y - 2, w + 4, h + 4, (h + 4) / 2, GREEN, GREEN);
+        Draw.glass(g, x, y, w, h, h / 2, 0xF0141828, 0xF0101320, 110, 25);
+        String value = box.getValue();
+        String shown = masked ? "•".repeat(Math.min(value.length(), 40)) : value;
+        while (Draw.width(font, shown, Draw.BODY) > w - 44) shown = shown.substring(1);
+        int base = y + h / 2 + 5;
+        if (value.isEmpty()) {
+            Draw.text(g, font, Draw.fit(font, placeholder, Draw.BODY, w - 44), x + 22, base, Draw.BODY, MUTED);
+        } else Draw.text(g, font, shown, x + 20, base, Draw.BODY, WHITE);
+        if (focused && System.currentTimeMillis() / 500 % 2 == 0) {
+            int at = x + 21 + (value.isEmpty() ? 0 : Draw.width(font, shown, Draw.BODY));
+            Draw.round(g, at, y + h / 2 - 9, 2, 18, 1, GREEN, GREEN);
+        }
+        button(x, y, w, h, () -> setFocused(box));
+    }
+
+    private void pill(GuiGraphics g, int x, int y, int w, int h, String label, Runnable action) {
+        Draw.glass(g, x, y, w, h, h / 2, 0x50FFFFFF, 0x28FFFFFF, 130, 30);
+        Draw.centered(g, font, label, x + w / 2, y + h / 2 + 5, Draw.SMALL, WHITE);
+        button(x, y, w, h, action);
+    }
+
+    private void paste(EditBox box) {
+        setFocused(box);
+        box.insertText(minecraft.keyboardHandler.getClipboard().replaceAll("[\\r\\n]", " ").strip());
+    }
+
+    private void saveServer() {
+        Config c = AureliaClient.config;
+        if (!AureliaClient.service.setUrl(urlDraft)) {
+            connection = "URL tidak valid. Contoh: http://192.168.1.5:8765";
+        } else if (!AureliaClient.service.setToken(tokenDraft.strip())) {
+            connection = "Token tidak valid";
+        } else {
+            c.url = AureliaClient.service.url();
+            c.token = tokenDraft.strip();
+            c.save();
+            urlBox.setValue(c.url);
+            testConnection();
+        }
+    }
+
+    @Override
+    public boolean charTyped(CharacterEvent event) {
+        EditBox box = activeInput();
+        if (box != null && getFocused() != box) setFocused(box);
+        return super.charTyped(event);
     }
 
     private void focusInput() {
@@ -142,17 +220,10 @@ public final class AureliaScreen extends Screen {
     }
 
     private void searchTab(GuiGraphics g) {
-        Draw.glass(g, 150, 88, 786, 44, 22, 0x66141828, 0x80101320, 110, 25);
-        Draw.icon(g, "search", 176, 110, 20, MUTED);
-        String caret = System.currentTimeMillis() / 500 % 2 == 0 ? "|" : "";
-        String shown = query.isEmpty() ? "Cari judul, artis, atau tempel link"
-                : StreamMode.active() ? "•".repeat(Math.min(query.length(), 40)) : query;
-        while (Draw.width(font, shown, Draw.BODY) > 690) shown = shown.substring(1);
-        Draw.text(g, font, shown, 198, 115, Draw.BODY, query.isEmpty() ? MUTED : WHITE);
-        int end = query.isEmpty() ? 197 : 199 + Draw.width(font, shown, Draw.BODY);
-        Draw.text(g, font, caret, end, 115, Draw.BODY, GREEN);
-        button(150, 88, 786, 44, () -> setFocused(search));
-        Draw.text(g, font, searchStatus, 154, 154, Draw.SMALL, MUTED);
+        field(g, search, 150, 88, 690, 44, "Cari judul, artis, atau tempel link", StreamMode.active());
+        pill(g, 852, 92, 84, 36, "Tempel", () -> paste(search));
+        String status = query.strip().length() < 2 ? connection : searchStatus;
+        Draw.text(g, font, Draw.fit(font, status, Draw.SMALL, 780), 154, 154, Draw.SMALL, MUTED);
         list(g, results, 166);
     }
 
@@ -161,7 +232,7 @@ public final class AureliaScreen extends Screen {
         Draw.glass(g, 280, 90, 110, 30, 15, 0x30FFFFFF, 0x14FFFFFF, 120, 30);
         Draw.centered(g, font, "Hapus chat", 335, 110, Draw.SMALL, MUTED);
         button(280, 90, 110, 30, AiAssistant::clear);
-        Draw.glass(g, 150, 130, 786, 330, 26, 0x6A202540, 0x8A0E101C, 130, 24);
+        Draw.glass(g, 150, 188, 786, 344, 26, 0x6A202540, 0x8A0E101C, 130, 24);
 
         List<String> lines = new ArrayList<>();
         List<Integer> colors = new ArrayList<>();
@@ -188,24 +259,20 @@ public final class AureliaScreen extends Screen {
             seen = lines.size();
             chatScroll = 0; // pesan baru: lompat ke bawah
         }
-        int visible = 13;
+        int visible = 14;
         chatScroll = Math.max(0, Math.min(chatScroll, lines.size() - visible));
         int start = Math.max(0, lines.size() - visible - chatScroll);
         for (int i = start; i < Math.min(lines.size(), start + visible); i++) {
-            Draw.text(g, font, lines.get(i), 170, 160 + (i - start) * 23, Draw.BODY, colors.get(i));
+            Draw.text(g, font, lines.get(i), 170, 218 + (i - start) * 23, Draw.BODY, colors.get(i));
         }
-        stepper(g, 898, 140, "▲", () -> chatScroll += 4);
-        stepper(g, 898, 420, "▼", () -> chatScroll -= 4);
+        stepper(g, 898, 198, "▲", () -> chatScroll += 4);
+        stepper(g, 898, 492, "▼", () -> chatScroll -= 4);
 
-        Draw.glass(g, 150, 474, 718, 46, 23, 0x66141828, 0x80101320, 110, 25);
-        String shown = draft.isEmpty() ? "Tulis pesan untuk Luxy"
-                : StreamMode.active() ? "•".repeat(Math.min(draft.length(), 40)) : draft;
-        while (Draw.width(font, shown, Draw.BODY) > 670) shown = shown.substring(1);
-        Draw.text(g, font, shown, 172, 502, Draw.BODY, draft.isEmpty() ? MUTED : WHITE);
-        button(150, 474, 718, 46, () -> setFocused(prompt));
-        Draw.circle(g, 906, 497, 23, GREEN);
-        Draw.icon(g, "play", 909, 497, 22, INK);
-        button(883, 474, 46, 46, this::send);
+        field(g, prompt, 150, 130, 624, 46, "Tulis pesan untuk Luxy", StreamMode.active());
+        pill(g, 784, 135, 84, 36, "Tempel", () -> paste(prompt));
+        Draw.circle(g, 906, 153, 23, GREEN);
+        Draw.icon(g, "play", 909, 153, 22, INK);
+        button(883, 130, 46, 46, this::send);
     }
 
     private void stepper(GuiGraphics g, int x, int y, String label, Runnable action) {
@@ -240,23 +307,25 @@ public final class AureliaScreen extends Screen {
 
     private void settingsTab(GuiGraphics g) {
         Config c = AureliaClient.config;
+        boolean live = StreamMode.active();
         Draw.text(g, font, "Setelan", 150, 112, Draw.TITLE, WHITE);
-        row(g, 130, "Ukuran menu", c.uiScale + "%", () -> resizeUi(-5), () -> resizeUi(5));
-        row(g, 176, "Ukuran HUD", c.hudScale + "%", () -> change(() -> c.hudScale -= 10), () -> change(() -> c.hudScale += 10));
-        row(g, 222, "Posisi HUD kiri / kanan", "" + c.hudX, () -> change(() -> c.hudX -= 10), () -> change(() -> c.hudX += 10));
-        row(g, 268, "Posisi HUD atas / bawah", "" + c.hudY, () -> change(() -> c.hudY -= 4), () -> change(() -> c.hudY += 4));
-        row(g, 314, "Tampilkan HUD", c.hud ? "Ya" : "Tidak", null, () -> change(() -> c.hud = !c.hud));
-        row(g, 360, "Output audio (berlaku di lagu berikutnya)", c.audio, null, c::cycleAudio);
-
-        Draw.glass(g, 150, 410, 786, 110, 22, 0x6A202540, 0x8A0E101C, 120, 22);
-        String url = StreamMode.active() ? "(disembunyikan)" : c.url;
-        Draw.text(g, font, Draw.fit(font, "Service: " + url, Draw.BODY, 620), 170, 438, Draw.BODY, WHITE);
-        Draw.text(g, font, Draw.fit(font, connection, Draw.SMALL, 750), 170, 468, Draw.SMALL,
+        // koneksi di atas: tidak tertutup keyboard layar
+        field(g, urlBox, 150, 128, 596, 40, "URL service, mis. http://192.168.1.5:8765", live);
+        pill(g, 756, 130, 84, 36, "Tempel", () -> paste(urlBox));
+        pill(g, 848, 130, 88, 36, "Simpan", this::saveServer);
+        field(g, tokenBox, 150, 176, 596, 40, "Token (kosong jika service di HP ini)", true);
+        pill(g, 756, 178, 84, 36, "Tempel", () -> paste(tokenBox));
+        pill(g, 848, 178, 88, 36, "Tes", this::testConnection);
+        Draw.text(g, font, Draw.fit(font, connection, Draw.SMALL, 780), 154, 238, Draw.SMALL,
                 connection.startsWith("Tersambung") ? GREEN : MUTED);
-        Draw.text(g, font, "Ganti alamat: /am server <url>  •  token: /am token <token>", 170, 498, Draw.SMALL, MUTED);
-        Draw.glass(g, 800, 420, 120, 32, 16, 0x40FFFFFF, 0x1AFFFFFF, 130, 30);
-        Draw.centered(g, font, "Tes koneksi", 860, 441, Draw.SMALL, WHITE);
-        button(800, 420, 120, 32, this::testConnection);
+        Draw.text(g, font, "YouTube Music butuh aurelia_service.py yang sedang berjalan (di HP, PC, atau VPS).",
+                154, 258, Draw.SMALL, MUTED);
+        row(g, 272, "Ukuran menu", c.uiScale + "%", () -> resizeUi(-5), () -> resizeUi(5));
+        row(g, 316, "Ukuran HUD", c.hudScale + "%", () -> change(() -> c.hudScale -= 10), () -> change(() -> c.hudScale += 10));
+        row(g, 360, "Posisi HUD kiri / kanan", "" + c.hudX, () -> change(() -> c.hudX -= 10), () -> change(() -> c.hudX += 10));
+        row(g, 404, "Posisi HUD atas / bawah", "" + c.hudY, () -> change(() -> c.hudY -= 4), () -> change(() -> c.hudY += 4));
+        row(g, 448, "Tampilkan HUD", c.hud ? "Ya" : "Tidak", null, () -> change(() -> c.hud = !c.hud));
+        row(g, 492, "Output audio (lagu berikutnya)", c.audio, null, c::cycleAudio);
     }
 
     private void send() {
@@ -289,6 +358,11 @@ public final class AureliaScreen extends Screen {
             typedAt = 0;
             return true;
         }
+        if (tab == Tab.SETTINGS && (event.key() == 257 || event.key() == 335)) {
+            saveServer();
+            return true;
+        }
+        if (activeInput() != null && getFocused() != activeInput() && event.key() == 259) setFocused(activeInput());
         if (tab == Tab.AI && (event.key() == 257 || event.key() == 335)) { // Enter
             send();
             return true;

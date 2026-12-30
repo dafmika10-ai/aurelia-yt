@@ -34,7 +34,7 @@ public final class AureliaClient implements ClientModInitializer {
     public void onInitializeClient() {
         config = Config.load(FabricLoader.getInstance().getConfigDir().resolve("aurelia/config.properties"));
         service = new MusicService(config.url, config.token);
-        audio = new AudioManager(service, config::openSink, AureliaClient::notify);
+        audio = new AudioManager(service, () -> config.openSink(), AureliaClient::notify);
         requests = new RequestHandler(service, audio, AureliaClient::notify);
         liked = new LikedSongs(FabricLoader.getInstance().getConfigDir().resolve("aurelia/liked.json"));
 
@@ -90,6 +90,13 @@ public final class AureliaClient implements ClientModInitializer {
                     } else notify("Token tidak valid");
                     return 1;
                 })))
+                .then(literal("reload").executes(c -> {
+                    config = Config.load(FabricLoader.getInstance().getConfigDir().resolve("aurelia/config.properties"));
+                    service.setUrl(config.url);
+                    service.setToken(config.token);
+                    status();
+                    return 1;
+                }))
                 .then(literal("status").executes(c -> { status(); return 1; }))
                 .then(literal("stream").executes(c -> { StreamMode.toggle(); return 1; }))
                 .then(literal("ask").then(argument("tanya", StringArgumentType.greedyString()).executes(c -> {
